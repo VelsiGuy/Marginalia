@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Marginalia – public diaries</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#f2f5fa;--ink:#1d2742;--mute:#66728f;--rule:#d3dcec;--margin:#d4455b;--card:#fbfcff;--btn:#1d2742;--btn-ink:#fff}
+@media (prefers-color-scheme:dark){:root{--paper:#141a2b;--ink:#e6ebf7;--mute:#97a3c2;--rule:#27314d;--margin:#ef6a80;--card:#1a2236;--btn:#e6ebf7;--btn-ink:#141a2b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:18px/32px "Source Serif 4",Georgia,serif;
+ background-image:linear-gradient(var(--rule) 1px,transparent 1px);background-size:100% 32px;background-attachment:local}
+.wrap{max-width:640px;margin:0 auto;padding:16px 16px 80px 34px;position:relative;border-left:2px solid var(--margin);margin-left:max(12px,calc(50% - 320px))}
+h1{font-size:30px;line-height:32px;margin:32px 0 0;font-weight:600}
+h2{font-size:22px;line-height:32px;margin:0;font-weight:600}
+.sub{color:var(--mute);font-size:15px;line-height:32px}
+nav{display:flex;flex-wrap:wrap;gap:4px 18px;font:600 15px/32px system-ui,sans-serif}
+nav a,.lnk{color:var(--ink);text-decoration:none;cursor:pointer;background:none;border:0;padding:0;font:inherit}
+nav a.on{box-shadow:inset 0 -2px var(--margin)}
+.entry{margin:32px 0;padding:0}
+.entry p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.entry .by{font:15px/32px system-ui,sans-serif;color:var(--mute)}
+.entry .by a{color:var(--ink);font-weight:600;text-decoration:none}
+input,textarea{display:block;width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--rule);border-radius:4px;padding:0 10px;margin:0 0 16px;line-height:32px}
+textarea{min-height:192px;padding:4px 10px;resize:vertical}
+.btn{background:var(--btn);color:var(--btn-ink);border:0;border-radius:4px;padding:0 16px;font:600 15px/40px system-ui,sans-serif;cursor:pointer}
+.btn.alt{background:none;color:var(--ink);border:1px solid var(--ink);line-height:38px}
+.msg{font:15px/24px system-ui,sans-serif;color:var(--margin);margin:8px 0}
+label.chk{font:15px/32px system-ui,sans-serif;display:flex;gap:8px;align-items:center;margin-bottom:16px}
+label.chk input{width:auto;margin:0}
+:focus-visible{outline:2px solid var(--margin);outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Marginalia</h1>
+<div class="sub">Public diaries. Write yours, follow others.</div>
+<nav id="nav"></nav>
+<div id="view"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
+<script>
+// ---- Paste your two Supabase values here (Project Settings > API) ----
+const SUPABASE_URL = "https://yjqzkgpugxnjgbpueqxf.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_9x1ooWKlkEFMAXEcHPog7Q_EPJA-_E5";
+// ----------------------------------------------------------------------
+
+function showErr(t){let b=document.getElementById("err");if(!b){b=document.createElement("p");b.id="err";b.className="msg";document.getElementById("nav").after(b)}b.textContent=t}
+window.addEventListener("error",e=>showErr("Page error: "+e.message));
+window.addEventListener("unhandledrejection",e=>showErr("Error: "+(e.reason&&e.reason.message||e.reason)));
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+const view = $("view");
+let me = null; // {id, username}
+
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in props) {
+    if (k === "text") e.textContent = props[k];
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), props[k]);
+    else if (k === "class") e.className = props[k];
+    else e.setAttribute(k, props[k]);
+  }
+  kids.flat().forEach(c => c && e.append(c));
+  return e;
+}
+const fmt = d => new Date(d).toLocaleDateString(undefined, {year: "numeric", month: "long", day: "numeric"});
+const go = hash => { location.hash = hash; };
+
+async function loadMe() {
+  const old = document.getElementById("err"); if (old) old.remove();
+  me = null;
+  try {
+    const {data: {session}} = await sb.auth.getSession();
+    if (!session) return;
+    let {data, error} = await sb.from("profiles").select("id,username").eq("id", session.user.id).maybeSingle();
+    if (error) { showErr("Database problem: " + error.message + " (run setup.sql in Supabase)"); return; }
+    if (!data) {
+      const name = ((session.user.user_metadata || {}).username || "user" + session.user.id.replace(/-/g, "").slice(0, 8)).toLowerCase();
+      const r = await sb.from("profiles").insert({id: session.user.id, username: name}).select("id,username").single();
+      if (r.error) { showErr("Couldn't create your profile: " + r.error.message + " (run setup.sql in Supabase)"); return; }
+      data = r.data;
+    }
+    me = data;
+  } catch (e) { showErr("Something went wrong: " + e.message); }
+}
+
+function renderNav(route) {
+  const nav = $("nav"); nav.textContent = "";
+  const items = [["#/", "Discover"]];
+  if (me) items.push(["#/feed", "Following"], ["#/write", "Write"], ["#/u/" + me.username, "My diary"]);
+  items.forEach(([href, label]) => nav.append(h("a", {href, text: label, class: route === href ? "on" : ""})));
+  if (me) nav.append(h("button", {class: "lnk", text: "Log out", onclick: async () => { await sb.auth.signOut(); }}));
+  else nav.append(h("a", {href: "#/login", text: "Log in or sign up", class: route === "#/login" ? "on" : ""}));
+}
+
+function entryEl(e, opts = {}) {
+  const by = h("div", {class: "by"}, fmt(e.created_at) + " by ",
+    h("a", {href: "#/u/" + e.profiles.username, text: e.profiles.username}),
+    e.is_public ? "" : " (private)");
+  const box = h("article", {class: "entry"}, by);
+  if (e.title) box.append(h("h2", {text: e.title}));
+  box.append(h("p", {text: e.body}));
+  if (opts.canDelete) {
+    let sure = false;
+    box.append(h("button", {class: "lnk sub", text: "Delete entry", onclick: async ev => {
+      if (!sure) { sure = true; ev.target.textContent = "Tap again to delete"; return; }
+      const {error} = await sb.from("entries").delete().eq("id", e.id);
+      if (error) ev.target.textContent = "Couldn't delete. Try again."; else box.remove();
+    }}));
+  }
+  return box;
+}
+const SELECT = "id,title,body,is_public,created_at,author,profiles(username)";
+function list(rows, empty, opts) {
+  const frag = document.createDocumentFragment();
+  if (!rows || !rows.length) frag.append(h("p", {class: "sub", text: empty}));
+  else rows.forEach(r => frag.append(entryEl(r, opts)));
+  return frag;
+}
+
+async function pageDiscover() {
+  const {data, error} = await sb.from("entries").select(SELECT).eq("is_public", true).order("created_at", {ascending: false}).limit(30);
+  view.append(error ? h("p", {class: "msg", text: "Couldn't load entries. Check your connection and reload."}) : list(data, "No entries yet. Be the first to write one."));
+}
+
+async function pageFeed() {
+  const {data: f} = await sb.from("follows").select("followed").eq("follower", me.id);
+  const ids = (f || []).map(r => r.followed);
+  if (!ids.length) { view.append(h("p", {class: "sub", text: "You aren't following anyone yet. Open a diary from Discover and tap Follow."})); return; }
+  const {data} = await sb.from("entries").select(SELECT).in("author", ids).eq("is_public", true).order("created_at", {ascending: false}).limit(40);
+  view.append(list(data, "The diaries you follow have no entries yet."));
+}
+
+async function pageProfile(username) {
+  const {data: p} = await sb.from("profiles").select("id,username").eq("username", username).maybeSingle();
+  if (!p) { view.append(h("p", {class: "sub", text: "No diary with that name."})); return; }
+  const head = h("div", {}, h("h2", {text: p.username + "'s diary"}));
+  view.append(head);
+  if (me && me.id !== p.id) {
+    const {data: ex} = await sb.from("follows").select("followed").eq("follower", me.id).eq("followed", p.id).maybeSingle();
+    let on = !!ex;
+    const btn = h("button", {class: "btn" + (on ? " alt" : ""), text: on ? "Following" : "Follow", onclick: async () => {
+      btn.disabled = true;
+      const q = on ? sb.from("follows").delete().eq("follower", me.id).eq("followed", p.id)
+                   : sb.from("follows").insert({follower: me.id, followed: p.id});
+      const {error} = await q;
+      if (!error) { on = !on; btn.textContent = on ? "Following" : "Follow"; btn.className = "btn" + (on ? " alt" : ""); }
+      btn.disabled = false;
+    }});
+    head.append(btn);
+  }
+  const {data} = await sb.from("entries").select(SELECT).eq("author", p.id).order("created_at", {ascending: false}).limit(50);
+  view.append(list(data, "No entries yet."), []);
+  if (me && me.id === p.id) view.querySelectorAll(".entry").forEach((el, i) => el.replaceWith(entryEl(data[i], {canDelete: true})));
+}
+
+function pageWrite() {
+  const t = h("input", {placeholder: "Title (optional)", maxlength: "120"});
+  const b = h("textarea", {placeholder: "What happened today?"});
+  const pub = h("input", {type: "checkbox", checked: "checked"});
+  const msg = h("p", {class: "msg"});
+  const btn = h("button", {class: "btn", text: "Save entry", onclick: async () => {
+    if (!b.value.trim()) { msg.textContent = "Write something first."; return; }
+    btn.disabled = true;
+    const {error} = await sb.from("entries").insert({author: me.id, title: t.value.trim(), body: b.value.trim(), is_public: pub.checked});
+    btn.disabled = false;
+    if (error) msg.textContent = "Couldn't save. Try again."; else go("#/u/" + me.username);
+  }});
+  view.append(t, b, h("label", {class: "chk"}, pub, "Public (anyone can read it)"), btn, msg);
+}
+
+function pageLogin() {
+  let signup = false;
+  const draw = () => {
+    view.textContent = "";
+    const u = h("input", {placeholder: "Username (3–20 letters, numbers, _)", autocapitalize: "none", autocomplete: "username"});
+    const e = h("input", {type: "email", placeholder: "Email", autocomplete: "email"});
+    const p = h("input", {type: "password", placeholder: "Password (8+ characters)", autocomplete: signup ? "new-password" : "current-password"});
+    const msg = h("p", {class: "msg"});
+    const btn = h("button", {class: "btn", text: signup ? "Create account" : "Log in", onclick: async () => {
+      msg.textContent = ""; btn.disabled = true;
+      let error;
+      if (signup) {
+        const name = u.value.trim().toLowerCase();
+        if (!/^[a-z0-9_]{3,20}$/.test(name)) { msg.textContent = "Username must be 3–20 letters, numbers or underscores."; btn.disabled = false; return; }
+        ({error} = await sb.auth.signUp({email: e.value.trim(), password: p.value, options: {data: {username: name}}}));
+        if (!error) { msg.style.color = "var(--ink)"; msg.textContent = "Account created. If asked, confirm your email, then log in."; btn.disabled = false; return; }
+      } else {
+        ({error} = await sb.auth.signInWithPassword({email: e.value.trim(), password: p.value}));
+      }
+      btn.disabled = false;
+      if (error) msg.textContent = error.message;
+    }});
+    view.append(h("h2", {text: signup ? "Create your account" : "Log in"}), signup ? u : null, e, p, btn, msg,
+      h("button", {class: "lnk sub", text: signup ? "Already have an account? Log in" : "New here? Create an account", onclick: () => { signup = !signup; draw(); }}));
+  };
+  draw();
+}
+
+async function route() {
+  const r = location.hash || "#/";
+  view.textContent = "";
+  renderNav(r);
+  if (r === "#/") return pageDiscover();
+  if (r === "#/login") return me ? go("#/") : pageLogin();
+  if (r === "#/feed") return me ? pageFeed() : go("#/login");
+  if (r === "#/write") return me ? pageWrite() : go("#/login");
+  if (r.startsWith("#/u/")) return pageProfile(decodeURIComponent(r.slice(4)));
+  view.append(h("p", {class: "sub", text: "Page not found."}));
+}
+
+sb.auth.onAuthStateChange(async () => { await loadMe(); route(); });
+window.addEventListener("hashchange", route);
+loadMe().then(route);
+</script>
+</body>
+</html>
