@@ -41,13 +41,16 @@ label.chk input{width:auto;margin:0}
 <div id="view"></div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
 <script>
 // ---- Paste your two Supabase values here (Project Settings > API) ----
 const SUPABASE_URL = "https://yjqzkgpugxnjgbpueqxf.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_9x1ooWKlkEFMAXEcHPog7Q_EPJA-_E5";
 // ----------------------------------------------------------------------
 
+function showErr(t){let b=document.getElementById("err");if(!b){b=document.createElement("p");b.id="err";b.className="msg";document.getElementById("nav").after(b)}b.textContent=t}
+window.addEventListener("error",e=>showErr("Page error: "+e.message));
+window.addEventListener("unhandledrejection",e=>showErr("Error: "+(e.reason&&e.reason.message||e.reason)));
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = id => document.getElementById(id);
 const view = $("view");
@@ -68,12 +71,21 @@ const fmt = d => new Date(d).toLocaleDateString(undefined, {year: "numeric", mon
 const go = hash => { location.hash = hash; };
 
 async function loadMe() {
-  const {data: {session}} = await sb.auth.getSession();
+  const old = document.getElementById("err"); if (old) old.remove();
   me = null;
-  if (session) {
-    const {data} = await sb.from("profiles").select("id,username").eq("id", session.user.id).maybeSingle();
-    if (data) me = data;
-  }
+  try {
+    const {data: {session}} = await sb.auth.getSession();
+    if (!session) return;
+    let {data, error} = await sb.from("profiles").select("id,username").eq("id", session.user.id).maybeSingle();
+    if (error) { showErr("Database problem: " + error.message + " (run setup.sql in Supabase)"); return; }
+    if (!data) {
+      const name = ((session.user.user_metadata || {}).username || "user" + session.user.id.replace(/-/g, "").slice(0, 8)).toLowerCase();
+      const r = await sb.from("profiles").insert({id: session.user.id, username: name}).select("id,username").single();
+      if (r.error) { showErr("Couldn't create your profile: " + r.error.message + " (run setup.sql in Supabase)"); return; }
+      data = r.data;
+    }
+    me = data;
+  } catch (e) { showErr("Something went wrong: " + e.message); }
 }
 
 function renderNav(route) {
